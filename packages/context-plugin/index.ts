@@ -8,6 +8,7 @@ import { parseConfig } from "./src/config"
 import { invalidateAfterEdit, MUTATION_TOOLS } from "./src/mutations"
 import { applyReadPolicy, matchesReadPage, readTransform, shouldHandleRead } from "./src/read"
 import { StateStore, turnOf } from "./src/state"
+import { symbolToolInfos } from "./src/symbol-tools"
 
 const ReadCallInput = Schema.Struct({
   path: Schema.String,
@@ -40,6 +41,11 @@ export default Plugin.define({
     )
 
     yield* ctx.tool.transform((editor) => readTransform(editor))
+    if (extractor) {
+      yield* ctx.tool.transform((editor) =>
+        symbolToolInfos({ root: ctx.location.directory, extractor }).forEach((tool) => editor.add(tool)),
+      )
+    }
     yield* ctx.tool.hook("execute.after", (event) =>
       Effect.gen(function* () {
         if (event.status !== "completed") return
