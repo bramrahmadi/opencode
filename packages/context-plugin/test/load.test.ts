@@ -1,9 +1,9 @@
-import { expect, mock } from "bun:test"
+import { afterAll, expect, mock } from "bun:test"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
 import { Tool } from "@opencode/core/tool"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { testEffect } from "../../core/test/lib/effect"
 import { PluginTestLayer } from "../../core/test/plugin/fixture"
 import { FakeTokenizer } from "./helpers/fake-tokenizer"
@@ -12,16 +12,10 @@ import { FakeTokenizer } from "./helpers/fake-tokenizer"
 mock.module("@company/context/src/tokens/tokenizer", () => ({
   QwenTokenizer: { load: async () => new FakeTokenizer() },
 }))
+afterAll(() => mock.restore())
 const { default: plugin } = await import("../index")
 
 const it = testEffect(PluginTestLayer)
-
-const hasField = (schema: unknown, field: string): boolean =>
-  Schema.isSchema(schema) &&
-  "fields" in schema &&
-  typeof schema.fields === "object" &&
-  schema.fields !== null &&
-  field in schema.fields
 
 it.effect("registers its tools and hooks in the real host", () =>
   Effect.gen(function* () {
@@ -46,7 +40,13 @@ it.effect("registers its tools and hooks in the real host", () =>
     )
     const read = registered.find((tool) => tool.id === "read")
     expect(read).toBeDefined()
-    expect(hasField(read?.input, "force")).toBe(true)
+    const decodeRead = (value: unknown) => {
+      if (read === undefined || !Schema.isSchema(read.input)) return undefined
+      return Option.getOrUndefined(Schema.decodeUnknownOption(read.input)(value))
+    }
+    expect(decodeRead({ path: "a.ts" })).toEqual({ path: "a.ts" })
+    expect(decodeRead({ path: "a.ts", force: true })).toEqual({ path: "a.ts", force: true })
+    expect(decodeRead({ path: "a.ts", force: "yes" })).toBeUndefined()
 
     const hooks = yield* PluginHooks.Service
     expect(yield* hooks.has("session", "context")).toBe(true)

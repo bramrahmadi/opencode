@@ -1,14 +1,14 @@
 import { languageForPath, SymbolExtractor } from "@company/context/src/discovery/symbols"
-import { parsePlan, renderPlan, seedPlanFromHandoff } from "@company/context/src/memory/plan-file"
+import { parsePlan } from "@company/context/src/memory/plan-file"
 import { countRequest } from "@company/context/src/tokens/request"
 import { QwenTokenizer } from "@company/context/src/tokens/tokenizer"
 import { Plugin } from "@opencode/plugin/effect"
 import type { SessionRequestMessage } from "@opencode/plugin/effect/session"
 import { Effect, Option, Schema, Stream } from "effect"
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
-import { dirname, resolve } from "node:path"
+import { readFile, stat } from "node:fs/promises"
+import { resolve } from "node:path"
 import { parseConfig } from "./src/config"
-import { applyContextPolicy } from "./src/context"
+import { applyContextPolicy, loadPlan } from "./src/context"
 import { recordToolResult, resultText } from "./src/ledger"
 import { invalidateAfterEdit, MUTATION_TOOLS } from "./src/mutations"
 import { applyReadPolicy, matchesReadPage, readTransform, shouldHandleRead } from "./src/read"
@@ -68,21 +68,6 @@ const firstUserText = (messages: readonly SessionRequestMessage[]): string => {
   return message === undefined ? "" : messageText(message)
 }
 
-/** Reads PLAN.md, seeding it from the first user message and writing it back when missing. */
-const readPlan = (path: string, seed: string): Effect.Effect<string> =>
-  Effect.tryPromise(() => readFile(path, "utf8")).pipe(
-    Effect.catchCause(() => {
-      const text = renderPlan(seedPlanFromHandoff(seed))
-      return Effect.tryPromise(async () => {
-        await mkdir(dirname(path), { recursive: true })
-        await writeFile(path, text, "utf8")
-      }).pipe(
-        Effect.catchCause((cause) => Effect.logWarning(`context plugin: cannot write ${path}`, cause)),
-        Effect.as(text),
-      )
-    }),
-  )
-
 export default Plugin.define({
   id: "company.context",
   effect: Effect.fn(function* (ctx) {
@@ -103,6 +88,7 @@ export default Plugin.define({
     }
     yield* ctx.tool.hook("execute.after", (event) =>
       Effect.gen(function* () {
+        if (!config.readCaps && !config.dedupe) return
         if (event.status !== "completed") return
         const output = Option.getOrUndefined(decodeReadOutput(event.result.output))
         if (!shouldHandleRead({ tool: event.tool, status: event.status, contentType: output?.type ?? "other" })) return
@@ -119,7 +105,7 @@ export default Plugin.define({
         // local file demonstrably holds the page the read tool returned.
         if (!matchesReadPage({ offset: output.offset, content: output.content }, file.content)) return
         const language = languageForPath(path)
-        const symbols = extractor && language ? extractor.extract(file.content, language) : []
+        const symbols = config.readCaps && extractor && language ? extractor.extract(file.content, language) : []
         const outline =
           symbols.map((symbol) => `${symbol.kind} ${symbol.name} (line ${symbol.line})`).join("\n") || undefined
         const result = applyReadPolicy(
@@ -134,6 +120,7 @@ export default Plugin.define({
           },
           state.get(event.sessionID),
           tokenizer,
+          { caps: config.readCaps, dedupe: config.dedupe },
         )
         event.result = { ...event.result, content: result.text }
       }),
@@ -169,9 +156,9 @@ export default Plugin.define({
 
         const session = state.get(event.sessionID)
         const originalRequest = firstUserText(event.messages)
-        const planText = yield* readPlan(resolve(config.root, ".context/PLAN.md"), originalRequest)
+        const planText = yield* loadPlan(config, originalRequest)
         session.plan = parsePlan(planText)
-        if (extractor) {
+        if (extractor && config.repoMap) {
           ensureRepoMap(session, {
             root: config.root,
             tokenizer,

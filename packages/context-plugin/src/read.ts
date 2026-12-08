@@ -14,6 +14,13 @@ export interface ReadAfterInput {
   outline?: string
 }
 
+export interface ReadPolicyOptions {
+  /** Cap the rendered page at MAX_RESULT_BYTES and annotate long files with an outline. */
+  caps?: boolean
+  /** Stub repeated pages from the cache; when off every read renders content again. */
+  dedupe?: boolean
+}
+
 /** The part of the tool editor readTransform uses, so tests can pass a plain object. */
 export interface ReadToolEditor {
   get(id: string): { input: unknown } | undefined
@@ -32,7 +39,12 @@ export function shouldHandleRead(event: {
 // replacement must not either: one huge line would otherwise flood the context.
 export const MAX_RESULT_BYTES = 50 * 1024
 
-export function applyReadPolicy(input: ReadAfterInput, state: SessionState, tokenizer: Tokenizer): ReadResult {
+export function applyReadPolicy(
+  input: ReadAfterInput,
+  state: SessionState,
+  tokenizer: Tokenizer,
+  options: ReadPolicyOptions = {},
+): ReadResult {
   const result = new ReadService(state.cache).read({
     path: input.path,
     content: input.content,
@@ -40,9 +52,10 @@ export function applyReadPolicy(input: ReadAfterInput, state: SessionState, toke
     turn: state.turns.size + 1,
     from: input.offset,
     to: input.offset !== undefined && input.limit !== undefined ? input.offset + input.limit - 1 : undefined,
-    force: input.force,
+    force: input.force === true || options.dedupe === false,
     outline: input.outline,
   })
+  if (options.caps === false) return result
   if (Buffer.byteLength(result.text) <= MAX_RESULT_BYTES) return result
   return { kind: result.kind, text: cap(result.text) }
 }

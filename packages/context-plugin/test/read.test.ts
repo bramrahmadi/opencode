@@ -59,6 +59,26 @@ test("one enormous line is capped instead of flooding the context", () => {
   expect(out.text).toContain("capped")
 })
 
+test("readCaps: false leaves the page uncapped", () => {
+  const state = new StateStore().get("s1")
+  const out = applyReadPolicy(
+    { path: "blob.json", content: "x".repeat(1_000_000), mtimeMs: 1 },
+    state,
+    new FakeTokenizer(),
+    { caps: false },
+  )
+  expect(out.kind).toBe("content")
+  expect(Buffer.byteLength(out.text)).toBeGreaterThan(MAX_RESULT_BYTES)
+  expect(out.text).not.toContain("capped")
+})
+
+test("dedupe: false returns content on every read", () => {
+  const state = new StateStore().get("s1")
+  const input = { path: "a.ts", content: small, mtimeMs: 1 }
+  expect(applyReadPolicy(input, state, new FakeTokenizer(), { dedupe: false }).kind).toBe("content")
+  expect(applyReadPolicy(input, state, new FakeTokenizer(), { dedupe: false }).kind).toBe("content")
+})
+
 test("the guard only accepts a local file whose page matches", () => {
   expect(matchesReadPage({ offset: 1, content: "a\nb" }, "a\nb\nc")).toBe(true)
   expect(matchesReadPage({ offset: 1, content: "a\nb" }, "x\ny")).toBe(false)

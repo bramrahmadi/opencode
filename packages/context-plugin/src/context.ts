@@ -1,7 +1,11 @@
 import type { SessionEntry } from "@company/context/src/memory/eviction"
 import { planBoundary, type BoundaryPlan } from "@company/context/src/memory/boundary"
+import { renderPlan, seedPlanFromHandoff } from "@company/context/src/memory/plan-file"
 import { buildOrientation } from "@company/context/src/memory/reorientation"
 import type { Tokenizer } from "@company/context/src/tokens/tokenizer"
+import { Effect } from "effect"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { dirname, resolve } from "node:path"
 import type { PluginConfig } from "./config"
 import { stubReadResults, toSessionEntries } from "./messages"
 import type { SessionState } from "./state"
@@ -45,6 +49,27 @@ const inject = (system: unknown[], marker: string, text: string): boolean => {
   if (text === "" || hasMarker(system, marker)) return false
   system.push({ type: "text", text: `${marker}\n${text}` })
   return true
+}
+
+/**
+ * Reads PLAN.md under the project root, seeding it from the first user message and writing it
+ * back when missing. `plan: false` returns no plan and leaves the file untouched.
+ */
+export const loadPlan = (config: PluginConfig, seed: string): Effect.Effect<string> => {
+  if (!config.plan) return Effect.succeed("")
+  const path = resolve(config.root, ".context/PLAN.md")
+  return Effect.tryPromise(() => readFile(path, "utf8")).pipe(
+    Effect.catchCause(() => {
+      const text = renderPlan(seedPlanFromHandoff(seed))
+      return Effect.tryPromise(async () => {
+        await mkdir(dirname(path), { recursive: true })
+        await writeFile(path, text, "utf8")
+      }).pipe(
+        Effect.catchCause((cause) => Effect.logWarning(`context plugin: cannot write ${path}`, cause)),
+        Effect.as(text),
+      )
+    }),
+  )
 }
 
 /**
@@ -92,12 +117,13 @@ export function applyContextPolicy(input: ContextPolicyInput): ContextPolicyResu
     keepLastTurns: config.keepLastTurns,
   })
 
-  const evicted = boundary.kind === "none" ? [] : oldestEvictedPrefix(entries, boundary.evict)
+  const evicted =
+    config.eviction && boundary.kind !== "none" ? oldestEvictedPrefix(entries, boundary.evict) : []
   if (evicted.length > 0) stubReadResults(messages, evicted)
 
-  if (input.repoMap !== null) inject(system, REPO_MAP_MARKER, input.repoMap)
-  if (input.planText !== "") inject(system, PLAN_MARKER, input.planText)
-  if (state.reorientPending) {
+  if (config.repoMap && input.repoMap !== null) inject(system, REPO_MAP_MARKER, input.repoMap)
+  if (config.plan && input.planText !== "") inject(system, PLAN_MARKER, input.planText)
+  if (config.reorientation && state.reorientPending) {
     // The orientation repeats the map and plan only when they are not already in the request.
     const orientation = buildOrientation(
       {

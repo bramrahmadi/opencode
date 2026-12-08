@@ -24,19 +24,19 @@ symbol tools so the model can navigate code without reading whole files.
 
 | Option                      | Default            | What it does                                                                                                                     |
 | --------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `root`                      | `process.cwd()`    | Project root the repo map, symbol tools and `.context/` files use.                                                               |
+| `root`                      | `process.cwd()`    | Project root for the repo map, its cache and `.context/PLAN.md`. Tools and read paths resolve against the session's working directory instead. |
 | `tokenizerDir`              | `QWEN_TOKENIZER_DIR` | Directory holding the Qwen `tokenizer.json`. Setup fails when neither is set: counts are never estimated.                       |
 | `readCaps`                  | `true`             | Cap read output and annotate long files with an outline.                                                                          |
 | `dedupe`                    | `true`             | Return a short stub when the same page is read twice; `read`'s `force` field reads it again.                                     |
-| `repoMap`                   | `true`             | Inject a compact map of the repository's symbols.                                                                                |
-| `plan`                      | `true`             | Inject `.context/PLAN.md`.                                                                                                        |
+| `repoMap`                   | `true`             | Build and inject a compact map of the repository's symbols.                                                                      |
+| `plan`                      | `true`             | Read, seed and inject `.context/PLAN.md`; when off the file is untouched.                                                         |
 | `eviction`                  | `true`             | Evict the oldest tool results when the request nears the window boundary.                                                        |
 | `reorientation`             | `true`             | Re-state the task and touched files after compaction.                                                                            |
 | `boundaryFraction`          | `0.85`             | Share of the usable window at which eviction starts, in `(0, 1]`.                                                                |
 | `keepLastFiles`             | `5`                | Most recent read files kept regardless of age.                                                                                   |
 | `keepLastTurns`             | `10`               | Most recent turns kept regardless of age.                                                                                        |
 | `mapBudgetTokens`           | `1500`             | Token budget for the injected repo map.                                                                                          |
-| `orientationBudgetTokens`   | `4000`             | Token budget for the re-orientation summary.                                                                                     |
+| `orientationBudgetTokens`   | `4000`             | Reserved, not yet honored: re-orientation uses the library's fixed budget.                                                        |
 
 ## Requirements
 
