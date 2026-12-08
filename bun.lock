@@ -237,6 +237,7 @@
         "@opencode/plugin": "workspace:*",
       },
       "devDependencies": {
+        "@opencode/core": "workspace:*",
         "@tsconfig/bun": "catalog:",
         "@types/bun": "catalog:",
         "typescript": "catalog:",
