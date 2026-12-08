@@ -5,7 +5,7 @@ import { Effect, Option, Schema } from "effect"
 import { readFile, stat } from "node:fs/promises"
 import { resolve } from "node:path"
 import { parseConfig } from "./src/config"
-import { applyReadPolicy, readTransform, shouldHandleRead } from "./src/read"
+import { applyReadPolicy, matchesReadPage, readTransform, shouldHandleRead } from "./src/read"
 import { StateStore } from "./src/state"
 
 const ReadCallInput = Schema.Struct({
@@ -17,6 +17,8 @@ const ReadCallInput = Schema.Struct({
 
 const ReadToolOutput = Schema.Struct({
   type: Schema.Literals(["text", "directory", "media"]),
+  offset: Schema.optionalKey(Schema.Int),
+  content: Schema.optionalKey(Schema.String),
 })
 
 const decodeReadInput = Schema.decodeUnknownOption(ReadCallInput)
@@ -42,6 +44,7 @@ export default Plugin.define({
         if (event.status !== "completed") return
         const output = Option.getOrUndefined(decodeReadOutput(event.result.output))
         if (!shouldHandleRead({ tool: event.tool, status: event.status, contentType: output?.type ?? "other" })) return
+        if (output?.offset === undefined || output.content === undefined) return
         const input = Option.getOrUndefined(decodeReadInput(event.input))
         if (!input) return
         const path = resolve(ctx.location.directory, input.path)
@@ -50,6 +53,9 @@ export default Plugin.define({
           return { content, mtimeMs: info.mtimeMs }
         }).pipe(Effect.catch(() => Effect.succeed(undefined)))
         if (!file) return
+        // The path may resolve elsewhere (a `cd` cwd, another machine): only act when the
+        // local file demonstrably holds the page the read tool returned.
+        if (!matchesReadPage({ offset: output.offset, content: output.content }, file.content)) return
         const language = languageForPath(path)
         const symbols = extractor && language ? extractor.extract(file.content, language) : []
         const outline =

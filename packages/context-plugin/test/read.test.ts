@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { Option, Schema } from "effect"
 import { StateStore } from "../src/state"
-import { applyReadPolicy, readTransform, shouldHandleRead } from "../src/read"
+import { applyReadPolicy, matchesReadPage, MAX_RESULT_BYTES, readTransform, shouldHandleRead } from "../src/read"
 import { FakeTokenizer } from "./helpers/fake-tokenizer"
 
 const small = "a\nb\nc"
@@ -45,6 +45,27 @@ test("only completed textual reads are handled", () => {
   expect(shouldHandleRead({ tool: "read", status: "completed", contentType: "media" })).toBe(false)
   expect(shouldHandleRead({ tool: "read", status: "error", contentType: "text" })).toBe(false)
   expect(shouldHandleRead({ tool: "grep", status: "completed", contentType: "text" })).toBe(false)
+})
+
+test("one enormous line is capped instead of flooding the context", () => {
+  const state = new StateStore().get("s1")
+  const out = applyReadPolicy(
+    { path: "blob.json", content: "x".repeat(1_000_000), mtimeMs: 1 },
+    state,
+    new FakeTokenizer(),
+  )
+  expect(out.kind).toBe("content")
+  expect(Buffer.byteLength(out.text)).toBeLessThanOrEqual(MAX_RESULT_BYTES)
+  expect(out.text).toContain("capped")
+})
+
+test("the guard only accepts a local file whose page matches", () => {
+  expect(matchesReadPage({ offset: 1, content: "a\nb" }, "a\nb\nc")).toBe(true)
+  expect(matchesReadPage({ offset: 1, content: "a\nb" }, "x\ny")).toBe(false)
+  expect(matchesReadPage({ offset: 2, content: "b\nexcerpt" }, "a\nb\nexcerpt and more")).toBe(true)
+  expect(matchesReadPage({ offset: 3, content: "c" }, "a\nb")).toBe(false)
+  expect(matchesReadPage({ offset: 1, content: "" }, "not empty")).toBe(false)
+  expect(matchesReadPage({ offset: 1, content: "a\r\nb" }, "a\nb\n")).toBe(true)
 })
 
 test("readTransform adds force without dropping the existing fields", () => {
