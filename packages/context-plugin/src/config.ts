@@ -36,7 +36,8 @@ export function parseConfig(
   env: Record<string, string | undefined> = process.env,
 ): PluginConfig {
   const tokenizerDir = options.tokenizerDir ?? env.QWEN_TOKENIZER_DIR
-  if (tokenizerDir !== undefined && typeof tokenizerDir !== "string") throw new Error("tokenizerDir must be a string")
+  if (tokenizerDir !== undefined && (typeof tokenizerDir !== "string" || tokenizerDir === ""))
+    throw new Error("tokenizerDir must be a non-empty string")
   return {
     readCaps: readBoolean(options, "readCaps", DEFAULT_CONFIG.readCaps),
     dedupe: readBoolean(options, "dedupe", DEFAULT_CONFIG.dedupe),
@@ -45,9 +46,9 @@ export function parseConfig(
     eviction: readBoolean(options, "eviction", DEFAULT_CONFIG.eviction),
     reorientation: readBoolean(options, "reorientation", DEFAULT_CONFIG.reorientation),
     boundaryFraction: readFraction(options, "boundaryFraction", DEFAULT_CONFIG.boundaryFraction),
-    keepLastFiles: readPositive(options, "keepLastFiles", DEFAULT_CONFIG.keepLastFiles),
-    keepLastTurns: readPositive(options, "keepLastTurns", DEFAULT_CONFIG.keepLastTurns),
-    mapBudgetTokens: readPositive(options, "mapBudgetTokens", DEFAULT_CONFIG.mapBudgetTokens),
+    keepLastFiles: readCount(options, "keepLastFiles", DEFAULT_CONFIG.keepLastFiles),
+    keepLastTurns: readCount(options, "keepLastTurns", DEFAULT_CONFIG.keepLastTurns),
+    mapBudgetTokens: readCount(options, "mapBudgetTokens", DEFAULT_CONFIG.mapBudgetTokens),
     orientationBudgetTokens: readPositive(options, "orientationBudgetTokens", DEFAULT_CONFIG.orientationBudgetTokens),
     root: readString(options, "root", DEFAULT_CONFIG.root),
     tokenizerDir,
@@ -66,6 +67,12 @@ function readPositive(options: PluginOptions, key: string, fallback: number) {
   if (value === undefined) return fallback
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0)
     throw new Error(`${key} must be a positive number`)
+  return value
+}
+
+function readCount(options: PluginOptions, key: string, fallback: number) {
+  const value = readPositive(options, key, fallback)
+  if (!Number.isInteger(value)) throw new Error(`${key} must be a positive integer`)
   return value
 }
 

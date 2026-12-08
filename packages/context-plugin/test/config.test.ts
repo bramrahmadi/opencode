@@ -19,3 +19,10 @@ test("an invalid value names its key", () => {
   expect(() => parseConfig({ keepLastFiles: -1 }, {})).toThrow(/keepLastFiles/)
   expect(() => parseConfig({ readCaps: "yes" as never }, {})).toThrow(/readCaps/)
 })
+
+test("counts must be integers and the tokenizer dir non-empty", () => {
+  expect(() => parseConfig({ keepLastFiles: 1.5 }, {})).toThrow(/keepLastFiles/)
+  expect(() => parseConfig({ keepLastTurns: 2.5 }, {})).toThrow(/keepLastTurns/)
+  expect(() => parseConfig({ mapBudgetTokens: 0.5 }, {})).toThrow(/mapBudgetTokens/)
+  expect(() => parseConfig({ tokenizerDir: "" }, {})).toThrow(/tokenizerDir/)
+})

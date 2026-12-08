@@ -3,7 +3,7 @@ import { planBoundary, type BoundaryPlan } from "@company/context/src/memory/bou
 import { renderPlan, seedPlanFromHandoff } from "@company/context/src/memory/plan-file"
 import { buildOrientation } from "@company/context/src/memory/reorientation"
 import type { Tokenizer } from "@company/context/src/tokens/tokenizer"
-import { Effect } from "effect"
+import { Effect, Result } from "effect"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import type { PluginConfig } from "./config"
@@ -51,25 +51,36 @@ const inject = (system: unknown[], marker: string, text: string): boolean => {
   return true
 }
 
+const isMissing = (cause: unknown): boolean =>
+  typeof cause === "object" && cause !== null && "code" in cause && (cause as { code?: unknown }).code === "ENOENT"
+
 /**
  * Reads PLAN.md under the project root, seeding it from the first user message and writing it
- * back when missing. `plan: false` returns no plan and leaves the file untouched.
+ * back when missing. Any other read failure is logged and leaves the plan empty: an unreadable
+ * plan is never overwritten. `plan: false` returns no plan and leaves the file untouched.
  */
 export const loadPlan = (config: PluginConfig, seed: string): Effect.Effect<string> => {
   if (!config.plan) return Effect.succeed("")
   const path = resolve(config.root, ".context/PLAN.md")
-  return Effect.tryPromise(() => readFile(path, "utf8")).pipe(
-    Effect.catchCause(() => {
-      const text = renderPlan(seedPlanFromHandoff(seed))
-      return Effect.tryPromise(async () => {
-        await mkdir(dirname(path), { recursive: true })
-        await writeFile(path, text, "utf8")
-      }).pipe(
-        Effect.catchCause((cause) => Effect.logWarning(`context plugin: cannot write ${path}`, cause)),
-        Effect.as(text),
-      )
-    }),
-  )
+  return Effect.gen(function* () {
+    const existing = yield* Effect.tryPromise({
+      try: () => readFile(path, "utf8"),
+      catch: (cause) => cause,
+    }).pipe(Effect.result)
+    if (Result.isSuccess(existing)) return existing.success
+    if (!isMissing(existing.failure)) {
+      yield* Effect.logWarning(`context plugin: cannot read ${path}`, existing.failure)
+      return ""
+    }
+    const text = renderPlan(seedPlanFromHandoff(seed))
+    yield* Effect.tryPromise(async () => {
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, text, "utf8")
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning(`context plugin: cannot write ${path}`, cause)),
+    )
+    return text
+  })
 }
 
 /**
@@ -108,7 +119,7 @@ const oldestEvictedPrefix = (entries: readonly SessionEntry[], evict: readonly s
 export function applyContextPolicy(input: ContextPolicyInput): ContextPolicyResult {
   const { state, config, messages, system, tokenizer } = input
   const entries = withMeasuredTokens(toSessionEntries(messages), messages, input.requestTokens, tokenizer)
-  const boundary = planBoundary({
+  const planned = planBoundary({
     entries,
     windowTokens: input.windowTokens,
     maxOutputTokens: input.maxOutputTokens,
@@ -117,8 +128,12 @@ export function applyContextPolicy(input: ContextPolicyInput): ContextPolicyResu
     keepLastTurns: config.keepLastTurns,
   })
 
-  const evicted =
-    config.eviction && boundary.kind !== "none" ? oldestEvictedPrefix(entries, boundary.evict) : []
+  const evicted = config.eviction && planned.kind !== "none" ? oldestEvictedPrefix(entries, planned.evict) : []
+  // An evict plan whose prefix is empty would do nothing; ask for compaction instead.
+  const boundary: BoundaryPlan =
+    planned.kind === "evict" && evicted.length === 0
+      ? { kind: "compact", evict: [], keepLastTurns: config.keepLastTurns }
+      : planned
   if (evicted.length > 0) stubReadResults(messages, evicted)
 
   if (config.repoMap && input.repoMap !== null) inject(system, REPO_MAP_MARKER, input.repoMap)
@@ -128,7 +143,7 @@ export function applyContextPolicy(input: ContextPolicyInput): ContextPolicyResu
     const orientation = buildOrientation(
       {
         originalRequest: input.originalRequest,
-        plan: input.planText,
+        plan: hasMarker(system, PLAN_MARKER) ? "" : input.planText,
         repoMap: hasMarker(system, REPO_MAP_MARKER) ? "" : (input.repoMap ?? ""),
         fileIndex: state.index.render(ORIENTATION_FILE_INDEX_BUDGET, (text) => tokenizer.count(text)),
       },

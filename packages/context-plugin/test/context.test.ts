@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
-import { Effect } from "effect"
-import { mkdtemp, rm } from "node:fs/promises"
+import { Effect, Logger } from "effect"
+import { mkdir, mkdtemp, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DEFAULT_CONFIG } from "../src/config"
@@ -77,9 +77,36 @@ test("over the boundary, old reads are stubbed in the oldest prefix", () => {
   expect(toolOutputValue(messages[1])).toContain("evicted")
 })
 
+test("an evict plan with an empty prefix asks for compaction instead", () => {
+  const state = new StateStore().get("s1")
+  const read = (id: string, path: string, value: string) => [
+    { role: "assistant", content: [{ type: "tool-call", toolCallId: id, toolName: "read", input: { path } }] },
+    { role: "tool", content: [{ type: "tool-result", toolCallId: id, toolName: "read", output: { type: "text", value } }] },
+  ]
+  // a is read again after b, so b is the eviction candidate while a sits first in the history.
+  const messages: unknown[] = [...read("c1", "a.ts", "a"), ...read("c2", "b.ts", "x".repeat(2000)), ...read("c3", "a.ts", "a")]
+  const out = applyContextPolicy({
+    state,
+    config,
+    messages,
+    system: [],
+    tokenizer: new FakeTokenizer(),
+    windowTokens: 1000,
+    maxOutputTokens: 0,
+    repoMap: null,
+    planText: "",
+    originalRequest: "hi",
+    requestTokens: 600,
+  })
+  expect(out.boundary).toEqual({ kind: "compact", evict: [], keepLastTurns: config.keepLastTurns })
+  expect(out.evicted).toEqual([])
+  expect(toolOutputValue(messages[1])).toBe("a")
+})
+
 test("injections are marker-deduped and reorientation runs once", () => {
   const state = new StateStore().get("s1")
   state.reorientPending = true
+  state.index.record({ path: "src/a.ts", symbols: ["run"], range: { from: 1, to: 3 }, mtimeMs: 1 })
   const system: unknown[] = []
   const input = {
     state,
@@ -98,7 +125,9 @@ test("injections are marker-deduped and reorientation runs once", () => {
   applyContextPolicy(input)
   const texts = system.map(textOf).join("\n")
   expect(texts.match(/a\.ts:/g)).toHaveLength(1)
+  expect(texts.match(/## Goal/g)).toHaveLength(1)
   expect(texts.match(/## Original request/g)).toHaveLength(1)
+  expect(texts).toContain("src/a.ts")
   expect(state.reorientPending).toBe(false)
 })
 
@@ -174,6 +203,27 @@ test("plan: true seeds and writes .context/PLAN.md", async () => {
     const text = await Effect.runPromise(loadPlan({ ...DEFAULT_CONFIG, root }, "do the thing"))
     expect(text.length).toBeGreaterThan(0)
     expect(await Bun.file(join(root, ".context/PLAN.md")).text()).toBe(text)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("an unreadable plan is logged and never overwritten", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ctx-plan-"))
+  try {
+    const planPath = join(root, ".context/PLAN.md")
+    await mkdir(planPath, { recursive: true })
+    const warnings: unknown[] = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === "Warn") warnings.push(message)
+    })
+    const text = await Effect.runPromise(
+      loadPlan({ ...DEFAULT_CONFIG, root }, "do the thing").pipe(Effect.provide(Logger.layer([logger]))),
+    )
+    expect(text).toBe("")
+    expect(warnings).toHaveLength(1)
+    expect(String(warnings[0])).toContain(planPath)
+    expect((await stat(planPath)).isDirectory()).toBe(true)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

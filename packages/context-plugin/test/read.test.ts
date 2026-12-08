@@ -31,11 +31,24 @@ test("an offset/limit read becomes a capped range", () => {
   expect(out.text).toContain("lines 100-399")
 })
 
-test("a changed file with the same mtime is stale", () => {
+test("limit without offset starts at the first line", () => {
+  const state = new StateStore().get("s1")
+  const out = applyReadPolicy(
+    { path: "big.ts", content: Array.from({ length: 900 }, (_, i) => `l${i + 1}`).join("\n"), mtimeMs: 1, limit: 10 },
+    state,
+    new FakeTokenizer(),
+  )
+  expect(out.text).toContain("lines 1-10")
+})
+
+test("a changed file with the same mtime recovers with fresh content, then stubs", () => {
   const state = new StateStore().get("s1")
   applyReadPolicy({ path: "a.ts", content: "a\nb", mtimeMs: 1 }, state, new FakeTokenizer())
+  const second = applyReadPolicy({ path: "a.ts", content: "a\nb\nc", mtimeMs: 1 }, state, new FakeTokenizer())
+  expect(second.kind).toBe("content")
+  expect(second.text).toContain("3| c")
   expect(applyReadPolicy({ path: "a.ts", content: "a\nb\nc", mtimeMs: 1 }, state, new FakeTokenizer()).kind).toBe(
-    "stale",
+    "stub",
   )
 })
 
@@ -59,17 +72,24 @@ test("one enormous line is capped instead of flooding the context", () => {
   expect(out.text).toContain("capped")
 })
 
-test("readCaps: false leaves the page uncapped", () => {
+test("lines dropped by the byte cap are not recorded as read", () => {
   const state = new StateStore().get("s1")
-  const out = applyReadPolicy(
-    { path: "blob.json", content: "x".repeat(1_000_000), mtimeMs: 1 },
+  const lines = Array.from({ length: 300 }, (_, i) => `${i + 1} ${"x".repeat(200)}`)
+  const content = lines.join("\n")
+  const first = applyReadPolicy({ path: "long.txt", content, mtimeMs: 1 }, state, new FakeTokenizer())
+  expect(first.kind).toBe("content")
+  expect(first.text).toContain("capped")
+  expect(Buffer.byteLength(first.text)).toBeLessThanOrEqual(MAX_RESULT_BYTES)
+  expect(first.range?.to).toBeLessThan(300)
+
+  // Line 290 was past the cap, so the model may still read it.
+  const later = applyReadPolicy(
+    { path: "long.txt", content, mtimeMs: 1, offset: 290, limit: 5 },
     state,
     new FakeTokenizer(),
-    { caps: false },
   )
-  expect(out.kind).toBe("content")
-  expect(Buffer.byteLength(out.text)).toBeGreaterThan(MAX_RESULT_BYTES)
-  expect(out.text).not.toContain("capped")
+  expect(later.kind).toBe("content")
+  expect(later.text).toContain("290| ")
 })
 
 test("dedupe: false returns content on every read", () => {

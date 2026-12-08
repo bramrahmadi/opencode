@@ -3,7 +3,7 @@
 Keeps long OpenCode sessions inside the model's context window. On every request it
 measures the conversation with the Qwen tokenizer, evicts the oldest tool output first,
 and injects a repo map, the session plan, and a re-orientation summary after compaction.
-Alongside that it caps and dedupes `read` output, invalidates cached reads after edits, and registers
+Alongside that it caps and dedupes `read` output, formats `grep` output, invalidates cached reads after edits, and registers
 symbol tools so the model can navigate code without reading whole files.
 
 ## Configure
@@ -26,8 +26,8 @@ symbol tools so the model can navigate code without reading whole files.
 | --------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
 | `root`                      | `process.cwd()`    | Project root for the repo map, its cache and `.context/PLAN.md`. Tools and read paths resolve against the session's working directory instead. |
 | `tokenizerDir`              | `QWEN_TOKENIZER_DIR` | Directory holding the Qwen `tokenizer.json`. Setup fails when neither is set: counts are never estimated.                       |
-| `readCaps`                  | `true`             | Cap read output and annotate long files with an outline.                                                                          |
-| `dedupe`                    | `true`             | Return a short stub when the same page is read twice; `read`'s `force` field reads it again.                                     |
+| `readCaps`                  | `true`             | Cap read output and annotate long files with an outline. When off the read wrapper is bypassed entirely: the host page is returned untouched and `dedupe` does not apply. |
+| `dedupe`                    | `true`             | Return a short stub when the same page is read twice; `read`'s `force` field reads it again. Only applies when `readCaps` is on. |
 | `repoMap`                   | `true`             | Build and inject a compact map of the repository's symbols.                                                                      |
 | `plan`                      | `true`             | Read, seed and inject `.context/PLAN.md`; when off the file is untouched.                                                         |
 | `eviction`                  | `true`             | Evict the oldest tool results when the request nears the window boundary.                                                        |
@@ -44,6 +44,9 @@ symbol tools so the model can navigate code without reading whole files.
   `tokenizerDir` per plugin). The plugin fails to start rather than approximate counts.
 - **`rg`** (ripgrep) on `PATH`: `find_references` searches with it. `find_symbol`
   searches git-tracked files, so the project must be a git checkout.
+- **A sibling FullStack checkout**: `@company/context` is a `file:../../../FullStack`
+  dependency, so the FullStack checkout must sit next to the opencode checkout
+  (`Projects/opencode` and `Projects/FullStack`). Installs cannot resolve otherwise.
 
 ## Tools
 

@@ -1,13 +1,11 @@
 import type { RepoMapIndex } from "@company/context/src/discovery/index"
 import { FileIndex } from "@company/context/src/memory/file-index"
-import { emptyPlan, type PlanData } from "@company/context/src/memory/plan-file"
 import { ReadCache } from "@company/context/src/reads/cache"
 import { TokenLedger } from "@company/context/src/telemetry/ledger"
 
 export class SessionState {
   readonly cache = new ReadCache()
   readonly index = new FileIndex()
-  plan: PlanData = emptyPlan()
   readonly ledger = new TokenLedger()
   readonly turns = new Map<string, number>()
   repoMap?: RepoMapIndex
