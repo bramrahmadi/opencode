@@ -62,9 +62,13 @@ test("one enormous line is capped instead of flooding the context", () => {
 test("the guard only accepts a local file whose page matches", () => {
   expect(matchesReadPage({ offset: 1, content: "a\nb" }, "a\nb\nc")).toBe(true)
   expect(matchesReadPage({ offset: 1, content: "a\nb" }, "x\ny")).toBe(false)
-  expect(matchesReadPage({ offset: 2, content: "b\nexcerpt" }, "a\nb\nexcerpt and more")).toBe(true)
+  expect(matchesReadPage({ offset: 2, content: "b\nexcerpt" }, "a\nb\nexcerpt\n")).toBe(true)
   expect(matchesReadPage({ offset: 3, content: "c" }, "a\nb")).toBe(false)
   expect(matchesReadPage({ offset: 1, content: "" }, "not empty")).toBe(false)
+  expect(matchesReadPage({ offset: 1, content: "" }, "anything\n")).toBe(false)
+  expect(matchesReadPage({ offset: 1, content: "" }, "")).toBe(true)
+  expect(matchesReadPage({ offset: 1, content: "ab" }, "abc\n")).toBe(false)
+  expect(matchesReadPage({ offset: 1, content: "abc" }, "ab\n")).toBe(false)
   expect(matchesReadPage({ offset: 1, content: "a\r\nb" }, "a\nb\n")).toBe(true)
 })
 

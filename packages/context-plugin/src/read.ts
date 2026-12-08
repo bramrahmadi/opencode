@@ -64,9 +64,11 @@ function cap(text: string): string {
 
 /**
  * True when the local file holds the page the host returned, at the page's own offset.
- * The host may excerpt a line too large for a page, so an excerpt matches as a prefix.
+ * Lines must match exactly: the host never puts an excerpt in `content`, and an empty
+ * page only matches an empty file, so anything doubtful is rejected.
  */
 export function matchesReadPage(page: { offset: number; content: string }, local: string): boolean {
+  if (page.content === "") return local === ""
   const expected = page.content.split("\n")
   const actual = local.split(/\r?\n/)
   // A whole-file page keeps its final newline, so its split ends in a phantom empty line.
@@ -75,8 +77,7 @@ export function matchesReadPage(page: { offset: number; content: string }, local
     const localLine = actual[page.offset - 1 + index]
     if (localLine === undefined) return false
     const text = index === 0 ? localLine.replace(/^\uFEFF/, "") : localLine
-    const want = line.replace(/\r$/, "")
-    return want === "" ? text === "" : text === want || text.startsWith(want)
+    return text === line.replace(/\r$/, "")
   })
 }
 
