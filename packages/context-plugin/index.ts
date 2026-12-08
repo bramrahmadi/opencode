@@ -5,8 +5,9 @@ import { Effect, Option, Schema } from "effect"
 import { readFile, stat } from "node:fs/promises"
 import { resolve } from "node:path"
 import { parseConfig } from "./src/config"
+import { invalidateAfterEdit, MUTATION_TOOLS } from "./src/mutations"
 import { applyReadPolicy, matchesReadPage, readTransform, shouldHandleRead } from "./src/read"
-import { StateStore } from "./src/state"
+import { StateStore, turnOf } from "./src/state"
 
 const ReadCallInput = Schema.Struct({
   path: Schema.String,
@@ -74,6 +75,14 @@ export default Plugin.define({
           tokenizer,
         )
         event.result = { ...event.result, content: result.text }
+      }),
+    )
+    // A failed edit may still have changed the file, so both outcomes invalidate.
+    yield* ctx.tool.hook("execute.after", (event) =>
+      Effect.sync(() => {
+        if (!MUTATION_TOOLS.some((name) => name === event.tool)) return
+        const session = state.get(event.sessionID)
+        invalidateAfterEdit(session, event.tool, event.input, turnOf(session, event.messageID), ctx.location.directory)
       }),
     )
     yield* Effect.logInfo(`context plugin: ${config.root} (${state.size()} sessions)`)
